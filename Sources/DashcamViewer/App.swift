@@ -1,0 +1,266 @@
+import AVKit
+import CameraKit
+import SwiftUI
+
+@main
+struct DashcamViewerApp: App {
+    @StateObject private var model = CameraModel()
+    var body: some Scene {
+        Window("Dashcam Viewer", id: "main") {
+            RootView(model: model).frame(minWidth: 940, minHeight: 520)
+        }
+        .defaultSize(width: 1100, height: 700)
+        .commands {
+            CommandMenu("Camera") { CameraMenu(model: model) }
+            InfoCommands()
+        }
+        Window("Dashcam Viewer Help", id: "help") { HelpView().frame(minWidth: 420, minHeight: 360) }
+            .defaultSize(width: 540, height: 680)
+    }
+}
+
+struct RootView: View {
+    @ObservedObject var model: CameraModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if model.connected {
+                    switch model.tab {
+                    case .live: LiveView(model: model)
+                    case .card: CardView(model: model)
+                    case .settings: SettingsView(model: model)
+                    }
+                } else { ConnectView(model: model) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let text = model.message {
+                Divider()
+                HStack {
+                    Text(text)
+                    Spacer()
+                    Button("Dismiss") { model.message = nil }.buttonStyle(.link)
+                }
+                .padding(10)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $model.tab) {
+                    Text("Live").tag(CameraModel.Tab.live)
+                    Text("Memory Card").tag(CameraModel.Tab.card)
+                    Text("Settings").tag(CameraModel.Tab.settings)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!model.connected)
+            }
+            ToolbarItem(placement: .automatic) {
+                if model.connected { Text(model.cameraName).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8) }
+            }
+        }
+        .onChange(of: model.tab) { _, _ in Task { model.tabChanged() } }
+    }
+}
+
+struct ConnectView: View {
+    @ObservedObject var model: CameraModel
+    var body: some View {
+        ContentUnavailableView {
+            Label("Camera not connected", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text("Turn on the camera and its Wi-Fi, then join the camera's network on this Mac. The app finds it by itself.")
+        } actions: {
+            Button("Open Wi-Fi Settings") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.wifi-settings-extension")!)
+            }
+            .buttonStyle(.borderedProminent)
+            TextField("Camera address (automatic)", text: $model.address).textFieldStyle(.roundedBorder).frame(width: 230)
+            if case .offline(let why) = model.link { Text(why).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+        }
+    }
+}
+
+struct VideoSurface: NSViewRepresentable {
+    let layer: AVSampleBufferDisplayLayer
+    final class Host: NSView {
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.sublayers?.forEach { $0.frame = bounds }
+            CATransaction.commit()
+        }
+    }
+    func makeNSView(context: Context) -> Host {
+        let v = Host()
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor.black.cgColor
+        v.layer?.addSublayer(layer)
+        return v
+    }
+    func updateNSView(_ v: Host, context: Context) {}
+}
+
+/// SwiftUI's VideoPlayer aborts on creation when built with only the Command Line Tools.
+struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.controlsStyle = .inline
+        v.player = player
+        return v
+    }
+    func updateNSView(_ v: AVPlayerView, context: Context) { if v.player !== player { v.player = player } }
+}
+
+struct LiveView: View {
+    @ObservedObject var model: CameraModel
+    private var seconds: Int { model.recordingSeconds ?? 0 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                VideoSurface(layer: model.display)
+                switch model.live {
+                case .starting: ProgressView("Starting live view…").colorScheme(.dark)
+                case .failed(let why):
+                    VStack(spacing: 12) {
+                        Text(why).foregroundStyle(.white).multilineTextAlignment(.center)
+                        Button("Try Again") { model.startLive() }
+                    }.padding()
+                default: EmptyView()
+                }
+            }
+            HStack(spacing: 12) {
+                if model.canRecord {
+                    Button { model.toggleRecording() } label: {
+                        Label(seconds > 0 ? "Stop Recording" : "Start Recording", systemImage: seconds > 0 ? "stop.circle" : "record.circle")
+                    }
+                    .disabled(model.busy || model.recordingSeconds == nil)
+                }
+                if model.canTakePhoto {
+                    Button { model.takePhoto() } label: { Label("Take Photo", systemImage: "camera") }.disabled(model.busy)
+                }
+                if !model.canRecord && !model.canTakePhoto {
+                    Text("Use the camera's own buttons to record.").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if seconds > 0 {
+                    Label(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)), systemImage: "circle.fill")
+                        .foregroundStyle(.red).monospacedDigit()
+                }
+                if let b = model.battery { Text("Battery \(b)%").font(.caption).foregroundStyle(.secondary) }
+                if case .playing(let codec) = model.live { Text(codec).font(.caption).foregroundStyle(.secondary) }
+            }
+            .padding(12)
+        }
+    }
+}
+
+struct CardView: View {
+    @ObservedObject var model: CameraModel
+
+    private func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+    var body: some View {
+        let shown = model.visibleFiles, chosen = model.chosen
+        HSplitView {
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("Folder", selection: $model.folderFilter) {
+                        Text("All Folders").tag("")
+                        ForEach(model.folders, id: \.self) { Text($0 == "/" ? "Top level" : String($0.dropFirst())).tag($0) }
+                    }
+                    Picker("Type", selection: $model.kindFilter) {
+                        Text("All Types").tag(CameraFile.Kind?.none)
+                        Text("Videos").tag(CameraFile.Kind?.some(.video))
+                        Text("Photos").tag(CameraFile.Kind?.some(.photo))
+                        Text("Other").tag(CameraFile.Kind?.some(.other))
+                    }
+                    TextField("Search names", text: $model.search).textFieldStyle(.roundedBorder)
+                }
+                .labelsHidden()
+                .padding(10)
+                Table(shown, selection: $model.selection, sortOrder: $model.sortOrder) {
+                    TableColumn("Name", value: \.name) { f in
+                        Label(f.name, systemImage: f.kind == .video ? "film" : f.kind == .photo ? "photo" : "doc")
+                    }.width(min: 200, ideal: 225)
+                    TableColumn("Date", value: \.sortDate) { f in Text(f.date?.formatted(date: .abbreviated, time: .shortened) ?? "–") }.width(min: 120, ideal: 150)
+                    TableColumn("Size", value: \.bytes) { f in Text(bytes(f.bytes)).monospacedDigit() }.width(70)
+                    TableColumn("On Mac") { f in
+                        if let p = model.downloads[f.id] { ProgressView(value: p) }
+                        else if model.saved.contains(f.id) { Image(systemName: "checkmark").accessibilityLabel("Saved") }
+                    }.width(50)
+                }
+                .contextMenu(forSelectionType: String.self) { ids in
+                    Button("Download") { model.download(ids) }.disabled(model.downloading || ids.isSubset(of: model.saved))
+                    if ids.count == 1, let f = model.files.first(where: { ids.contains($0.id) }), model.saved.contains(f.id) {
+                        Button("Open") { model.openExternally(f) }
+                        Button("Show in Finder") { model.reveal(f) }
+                    }
+                } primaryAction: { ids in
+                    if ids.count == 1, let f = model.files.first(where: { ids.contains($0.id) }), model.saved.contains(f.id) { model.openExternally(f) }
+                }
+                .overlay {
+                    if shown.isEmpty {
+                        if model.loadingFiles {
+                            if model.listProgress > 0 { ProgressView("Reading the card…", value: model.listProgress).frame(width: 200) }
+                            else { ProgressView("Reading the card…") }
+                        }
+                        else if model.files.isEmpty { ContentUnavailableView("No files", systemImage: "sdcard", description: Text("The camera's memory card is empty.")) }
+                        else { ContentUnavailableView("No matching files", systemImage: "magnifyingglass") }
+                    }
+                }
+                HStack {
+                    Button("Refresh") { Task { await model.refreshFiles() } }.disabled(model.loadingFiles)
+                    if model.loadingFiles && !model.files.isEmpty { ProgressView(value: model.listProgress).frame(width: 60) }
+                    Button("Show Downloads") { model.openFolder() }
+                    Spacer()
+                    if model.downloading { Button("Cancel Download") { model.cancelDownloads() } }
+                    else { Button("Download\(chosen.isEmpty ? "" : " (\(chosen.count))")") { model.download(chosen) }.disabled(chosen.isEmpty) }
+                }
+                .padding(.horizontal, 10).padding(.top, 10)
+                HStack {
+                    Text("\(shown.count) files, \(bytes(shown.reduce(0) { $0 + $1.bytes }))")
+                    Spacer()
+                    if let s = model.storage {
+                        if let c = s.capacity {
+                            ProgressView(value: Double(max(0, c - s.free)), total: Double(c)).frame(width: 90)
+                            Text("\(bytes(s.free)) free of \(bytes(c))")
+                        } else { Text("\(bytes(s.free)) free on card") }
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).padding(10)
+            }
+            .frame(minWidth: 580, idealWidth: 620)
+            preview.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: model.selection) { _, s in
+            let id = s.count == 1 ? s.first : nil
+            Task { if id != model.showing?.id { model.show(id) } }
+        }
+    }
+
+    @ViewBuilder private var preview: some View {
+        if let f = model.showing {
+            VStack(spacing: 12) {
+                if let p = model.player { PlayerView(player: p) }
+                else if let i = model.photo { Image(nsImage: i).resizable().scaledToFit() }
+                else if f.kind == .photo && !model.photoFailed { ProgressView() }
+                else if f.kind == .photo { ContentUnavailableView("Couldn't load this photo", systemImage: "photo") }
+                else {
+                    ContentUnavailableView(f.kind == .video ? "Download to watch" : "No preview", systemImage: "arrow.down.circle",
+                        description: Text(f.kind == .video ? ".\(f.fileExtension.uppercased()) files can't play here. Download it, then open it in a player such as VLC." : "This type of file can't be previewed."))
+                }
+                if model.saved.contains(f.id) {
+                    HStack {
+                        Button("Open") { model.openExternally(f) }
+                        Button("Show in Finder") { model.reveal(f) }
+                    }.padding(.bottom, 10)
+                }
+            }
+        } else {
+            ContentUnavailableView("Select a file", systemImage: "play.rectangle")
+        }
+    }
+}
