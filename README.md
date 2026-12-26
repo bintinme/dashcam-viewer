@@ -4,7 +4,7 @@ Live view, playback and downloads for Wi-Fi dashcams and action cameras.
 
 | Family | Tested camera | Live view | Files | Settings | Record / photo buttons |
 |---|---|---|---|---|---|
-| Novatek (HTTP, port 80) | Aoocci R2 | yes | yes | simulator only | simulator only |
+| Novatek (HTTP, port 80) | Aoocci R2 | yes | yes | yes | yes |
 | iCatch (PTP/IP, port 15740) | FX60C | yes, see below | yes | yes | no |
 
 Other cameras with these chipsets should work but are untested. Cameras with other chipsets aren't supported.
