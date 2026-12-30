@@ -12,8 +12,8 @@ Other cameras with these chipsets should work but are untested. Cameras with oth
 ## Install
 Needs macOS 14 or later, on Apple silicon or Intel.
 
-1. Download the zip from [Releases](https://github.com/bintinme/dashcam-viewer/releases/latest) and open it.
-2. Move Dashcam Viewer to your Applications folder.
+1. Download the `.dmg` from [Releases](https://github.com/bintinme/dashcam-viewer/releases/latest) and open it.
+2. Drag Dashcam Viewer onto the Applications folder, then eject the disk image. A zip is there too if you prefer.
 3. Open it once. macOS will block it, because the app isn't notarized by Apple.
    Go to System Settings > Privacy & Security, scroll down and choose Open Anyway.
    If you'd rather not, build it yourself as described below.
@@ -41,7 +41,7 @@ The app never deletes files, formats the card or flashes firmware, and never edi
 iCatch cameras can refuse live view until restarted if an earlier stream wasn't closed properly.
 
 ## Build and check
-- `./scripts/build-app.sh` needs Apple's Command Line Tools, not full Xcode. Add `--zip` to package a release.
+- `./scripts/build-app.sh` needs Apple's Command Line Tools, not full Xcode. Add `--zip` to package a release, then run `./scripts/make-dmg.sh` for the disk image.
 - `swift build -c release && ./scripts/check.sh` tests both families against simulators; add `--camera` to also read from a connected one.
 - `camcheck settings` lists a camera's settings; `camcheck try-setting ID` changes one and puts it back.
 - `scripts/make-icon.swift` draws the app icon.
