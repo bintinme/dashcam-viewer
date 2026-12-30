@@ -28,7 +28,15 @@ More help is in the app's Help menu.
 
 Settings change on the camera only when you choose Save to Camera. Presets are kept on this Mac, per camera family.
 
-The app never deletes, formats, resets or flashes anything on a camera, and never touches its Wi-Fi details.
+The camera's battery level shows at the top of the window: a percentage on iCatch cameras, a rough level on Novatek ones.
+Settings can go back to normal in two ways, depending on what the camera offers:
+- **Load Defaults** (iCatch) fills in the camera's own defaults to review and save. File format and microphone aren't included.
+- **Factory Reset** (Novatek) resets every setting at once, after a confirmation. It may also reset the Wi-Fi name and password.
+
+Both, and the Novatek battery level, have only been tested on simulated cameras so far.
+Save a preset and copy your recordings before using Factory Reset.
+
+The app never deletes files, formats the card or flashes firmware, and never edits Wi-Fi details itself.
 `.TS` recordings can't play inside the app; download them and use a player such as VLC.
 iCatch cameras can refuse live view until restarted if an earlier stream wasn't closed properly.
 

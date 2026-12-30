@@ -78,11 +78,37 @@ public enum PlaybackSource {
 public struct CameraStatus: Sendable {
     /// nil when the camera doesn't report it.
     public var recordingSeconds: Int?
-    public var batteryPercent: Int?
+    public var battery: CameraBattery?
+}
+
+public struct CameraBattery: Equatable, Sendable {
+    /// "85%", or a word such as "Low" for cameras that only report a rough level.
+    public let label: String
+    /// 0 to 1; nil while charging, when some cameras stop reporting a level.
+    public let fraction: Double?
+    public var isCharging: Bool { fraction == nil }
+    public var isLow: Bool { fraction.map { $0 <= 0.2 } ?? false }
+
+    init?(percent: Int) {
+        guard (0...100).contains(percent) else { return nil }
+        label = "\(percent)%"; fraction = Double(percent) / 100
+    }
+
+    /// Novatek's rough scale.
+    init?(novatekLevel: Int) {
+        switch novatekLevel {
+        case 0: label = "Full"; fraction = 1
+        case 1: label = "Medium"; fraction = 0.5
+        case 2: label = "Low"; fraction = 0.2
+        case 3, 4: label = "Empty"; fraction = 0
+        case 5: label = "Charging"; fraction = nil
+        default: return nil
+        }
+    }
 }
 
 /// One connected camera, whatever protocol it speaks. Implementations must never delete,
-/// format, reset, flash, or change Wi-Fi details.
+/// format, flash, or edit Wi-Fi details. The only reset is `factoryReset`.
 public protocol Camera: AnyObject, Sendable {
     var family: String { get }
     var firmware: String? { get }
@@ -105,6 +131,10 @@ public protocol Camera: AnyObject, Sendable {
     /// `value` must be one of the setting's own choices.
     func apply(_ setting: CameraSetting, value: String) async throws
     func setClock(_ date: Date) async throws
+    /// True only when the camera itself lists a factory reset command.
+    var canFactoryReset: Bool { get }
+    /// Puts every camera setting back to its factory value. Ask the person first: it can't be undone.
+    func factoryReset() async throws
     func close()
 }
 

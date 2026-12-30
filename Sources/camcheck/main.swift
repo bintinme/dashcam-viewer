@@ -83,7 +83,7 @@ do {
     switch args.first {
     case "status":
         let c = try await connect(), s = try await c.status()
-        print("recording seconds:", s.recordingSeconds.map(String.init) ?? "not reported", "| battery:", s.batteryPercent.map(String.init) ?? "not reported")
+        print("recording seconds:", s.recordingSeconds.map(String.init) ?? "not reported", "| battery:", s.battery?.label ?? "not reported")
         print("can record:", c.canRecord, "| can take photo:", c.canTakePhoto)
     case "list":
         let c = try await connect(), f = try await c.files()
@@ -91,8 +91,17 @@ do {
         for x in f.prefix(5) { print(x.path, x.bytes, x.date.map { "\($0)" } ?? "-") }
     case "settings":
         let c = try await connect()
-        for s in try await c.settings() { print("\(s.id) [\(s.section.rawValue)] \(s.title): \(s.label(for: s.current))  {\(s.choices.map(\.label).joined(separator: " | "))}") }
+        for s in try await c.settings() { print("\(s.id) [\(s.section.rawValue)] \(s.title): \(s.label(for: s.current))  {\(s.choices.map(\.label).joined(separator: " | "))}\(s.standard.map { "  default: \(s.label(for: $0))" } ?? "")") }
         if let s = try await c.storage() { print("card free:", s.free, "of", s.capacity.map(String.init) ?? "unknown") }
+    case "reset-simulator":
+        // Never for a real camera, so it insists on a simulator's address.
+        guard ProcessInfo.processInfo.environment["CAMERA_ADDRESS"]?.hasPrefix("127.0.0.1:") == true else { print("simulators only"); exit(1) }
+        let c = try await connect()
+        guard c.canFactoryReset else { print("factory reset: not offered"); break }
+        let old = try await c.settings()
+        if let s = old.first(where: { $0.id == "2003" }) { try await c.apply(s, value: "0") }
+        try await c.factoryReset()
+        print("factory reset:", try await c.settings().map(\.current) == old.map(\.current) ? "OK" : "FAILED")
     case "try-setting" where args.count == 2:
         // Changes one setting, checks it, then puts the original value back.
         let c = try await connect()

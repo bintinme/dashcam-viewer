@@ -14,6 +14,9 @@ public final class PTPCamera: Camera, @unchecked Sendable {
     public private(set) var firmware: String?
     public let canRecord = false
     public let canTakePhoto = false
+    /// The FX60C lists no reset operation; its defaults come from `settings()` instead.
+    public let canFactoryReset = false
+    public func factoryReset() async throws { throw CameraError.unreadable }
     private let host: String
     private let link: PTPLink
     private let isICatch: Bool
@@ -60,7 +63,7 @@ public final class PTPCamera: Camera, @unchecked Sendable {
 
     public func status() async throws -> CameraStatus {
         guard properties.contains(0x5001) else { _ = try await link.run(.getStorageIDs); return CameraStatus() }
-        return CameraStatus(batteryPercent: try await property(0x5001).number)
+        return CameraStatus(battery: try await property(0x5001).number.flatMap(CameraBattery.init(percent:)))
     }
 
     public func prepareLiveView() async -> [URL] {
@@ -144,7 +147,7 @@ public final class PTPCamera: Camera, @unchecked Sendable {
         return capacity > 0 ? CameraStorage(free: free, capacity: capacity) : nil
     }
 
-    private struct Description { var type: Int; var writable: Bool; var current: String; var allowed: [String] }
+    private struct Description { var type: Int; var writable: Bool; var standard: String; var current: String; var allowed: [String] }
 
     private func describe(_ code: UInt16, signed: Bool) async throws -> Description? {
         var r = PTPReader(try await link.run(.getPropertyDescription, [UInt32(code)]))
@@ -156,10 +159,9 @@ public final class PTPCamera: Camera, @unchecked Sendable {
             let n = r.number(size)
             return signed && size == 2 ? String(Int16(truncatingIfNeeded: n)) : String(n)
         }
-        _ = value()
-        let current = value()
+        let standard = value(), current = value()
         let allowed = r.number(1) == 2 ? (0..<min(Int(r.number(2)), 256)).map { _ in value() } : []
-        return Description(type: type, writable: writable, current: current, allowed: allowed)
+        return Description(type: type, writable: writable, standard: standard, current: current, allowed: allowed)
     }
     private static let sizes = [1: 1, 2: 1, 3: 2, 4: 2, 5: 4, 6: 4]
 
@@ -169,15 +171,17 @@ public final class PTPCamera: Camera, @unchecked Sendable {
             var signed = false
             if case .number(let n) = s.style { signed = n }
             guard let d = try? await describe(s.code, signed: signed), d.writable else { continue }
+            var standard: String? = d.standard
             var current = d.current, options = d.allowed.map { CameraSetting.Choice(value: $0, label: s.label($0)) }
             if case .list = s.style {                    // "MP4;TS#0": the choices, then the chosen index
                 let parts = d.current.split(separator: "#")
                 guard parts.count == 2 else { continue }
                 current = String(parts[1])
+                standard = nil                           // the camera repeats the current choice here
                 options = parts[0].split(separator: ";").enumerated().map { .init(value: "\($0)", label: String($1)) }
             }
             if let c = CameraSetting(id: String(s.code, radix: 16), title: s.title, section: s.section,
-                                     choices: options, current: current, currentLabel: s.label(current)) { out.append(c) }
+                                     choices: options, current: current, currentLabel: s.label(current), standard: standard) { out.append(c) }
         }
         return out
     }

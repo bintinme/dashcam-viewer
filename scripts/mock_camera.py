@@ -6,6 +6,7 @@ HTTP, RTSP, VIDEO, CODEC = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.
 nals = [n for n in re.split(rb'\x00\x00\x00\x01', open(VIDEO, 'rb').read()) if n]
 rec = {'since': time.time()}
 CFG = {1002: 2, 2002: 1, 2003: 1, 2004: 1, 2005: 6, 2007: 1, 2008: 1, 2011: 0, 2012: 1, 3008: 0}
+FACTORY = dict(CFG)
 MENU = {2002: ['4K 30fps', '1080P 60fps'], 2003: ['1MIN', '3MIN', '5MIN'], 2007: ['OFF', 'ON'], 2011: ['OFF', 'LOW', 'HIGH']}
 BLOB = bytes(range(256)) * 8192
 FILES = {'/Novatek/Video/20260101120500_000054.MP4': BLOB, '/Novatek/Photo/20260101120000_000052.JPG': BLOB[:232000], '/VIDEO/20260102_120000.TS': BLOB}
@@ -29,10 +30,12 @@ class H(BaseHTTPRequestHandler):
             if c == 2016: extra = '<Value>%d</Value>' % (time.time() - rec['since'] + 1 if rec['since'] else 0)
             if c == 2019: extra = '<MovieLiveViewLink>rtsp://127.0.0.1:%d/xxx.mov</MovieLiveViewLink>' % RTSP
             if c in CFG and m[2]: CFG[c] = int(m[2])
+            if c == 3011: CFG.update(FACTORY); print('FACTORY RESET', flush=True)
+            if c == 3019: extra = '<Value>1</Value>'
             if c == 3014: return self.out(('<Function>\n%s</Function>' % ''.join('<Cmd>%d</Cmd>\n<Status>%d</Status>\n' % kv for kv in CFG.items())).encode(), 'text/xml')
             if c == 3031: return self.out(('<LIST>%s</LIST>' % ''.join('<Item><Cmd>%d</Cmd><Name>X</Name><MenuList>%s</MenuList></Item>' % (k, ''.join('<Option><Index>%d</Index><Id>%s</Id></Option>' % o for o in enumerate(v))) for k, v in MENU.items())).encode(), 'text/xml')
             if c == 3017: extra = '<Value>64000000000</Value>'
-            if c == 3002: extra = ''.join('<Cmd>%d</Cmd>' % x for x in (1001, 2001, 2015, 2016, 2017, 2019, 3002, 3005, 3006, 3012, 3014, 3017, 3030, 3031, *CFG))
+            if c == 3002: extra = ''.join('<Cmd>%d</Cmd>' % x for x in (1001, 2001, 2015, 2016, 2017, 2019, 3002, 3005, 3006, 3011, 3012, 3014, 3017, 3019, 3030, 3031, *CFG))
             return self.out(('<?xml version="1.0" encoding="UTF-8" ?>\n<Function>\n<Cmd>%d</Cmd>\n<Status>0</Status>\n%s\n</Function>' % (c, extra)).encode(), 'text/xml')
         folder = path.rstrip('/') or '/'
         rows = ''.join('<tr><td><a href="%s"><b>%s</b></a><td align=center><i>folder</i><td align=right>2026/02/07 03:41:37\n' % (d, d.split('/')[-1]) for d in TREE.get(folder, []))

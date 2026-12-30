@@ -12,7 +12,7 @@ final class CameraModel: ObservableObject {
     @Published var tab: Tab = .live
     @Published var link: Link = .searching
     @Published var cameraName = ""
-    @Published var battery: Int?
+    @Published var battery: CameraBattery?
     @Published var address = UserDefaults.standard.string(forKey: "cameraAddress") ?? "" {
         didSet { UserDefaults.standard.set(address, forKey: "cameraAddress") }
     }
@@ -39,6 +39,7 @@ final class CameraModel: ObservableObject {
     @Published var settings: [CameraSetting] = []
     @Published var edits: [String: String] = [:]
     @Published var settingsBusy = false
+    @Published var confirmingReset = false
     @Published var namingPreset = false
     @Published var presetName = ""
     @Published var presets = CameraModel.storedPresets() {
@@ -90,7 +91,7 @@ final class CameraModel: ObservableObject {
             if let camera, connected {
                 let s = try await camera.status()
                 recordingSeconds = s.recordingSeconds
-                battery = s.batteryPercent
+                battery = s.battery
             } else {
                 let fixed = ProcessInfo.processInfo.environment["CAMERA_ADDRESS"] ?? address.trimmingCharacters(in: .whitespaces)
                 let found = try await CameraFinder.find(address: fixed.isEmpty ? nil : fixed)

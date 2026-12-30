@@ -37,6 +37,7 @@ struct HelpView: View {
             "If macOS asks to find devices on your local network, choose Allow. To change this later, open System Settings > Privacy & Security > Local Network.",
             "If the camera isn't found, type its address on the connection screen. Close the camera's phone app too, because many cameras accept only one connection."]),
         .init(title: "Live view", icon: "video", lines: [
+            "The camera's battery level is at the top of the window. Some cameras report only a rough level, such as Medium.",
             "Live view starts when the camera connects. It has no sound.",
             "If the camera refuses live view, turn it off and on, then rejoin its Wi-Fi.",
             "Start Recording and Take Photo appear only for cameras that support them."]),
@@ -48,7 +49,9 @@ struct HelpView: View {
         .init(title: "Settings and presets", icon: "slider.horizontal.3", lines: [
             "Change what you need, then choose Save to Camera. Nothing changes on the camera before that.",
             "If a change isn't accepted, stop recording and try again.",
-            "Presets keep a group of settings on this Mac. Loading one fills in its values; choose Save to Camera to apply them."]),
+            "Presets keep a group of settings on this Mac. Loading one fills in its values; choose Save to Camera to apply them.",
+            "Load Defaults fills in the camera's own default settings. It appears only for cameras that report them.",
+            "Factory Reset puts every setting back at once and can't be undone. It appears only for cameras that offer it. Stop recording first."]),
         .init(title: "Supported cameras", icon: "checkmark.seal", lines: [
             "Made for cameras with Novatek or iCatch chips. Tested with the Aoocci R2 and the FX60C.",
             "Other cameras with these chips may work, but some settings may be missing or refused."]),

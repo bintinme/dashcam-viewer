@@ -60,6 +60,31 @@ extension CameraModel {
         message = edits.isEmpty ? "The camera already matches “\(p.name)”." : "“\(p.name)” loaded. Choose Save to Camera to apply it."
     }
 
+    var hasDefaults: Bool { settings.contains { $0.standard != nil } }
+    var canFactoryReset: Bool { camera?.canFactoryReset ?? false }
+    var isRecording: Bool { (recordingSeconds ?? 0) > 0 }
+
+    /// Fills in the camera's own defaults; nothing reaches the camera until Save.
+    func loadDefaults() {
+        edits = Dictionary(uniqueKeysWithValues: settings.compactMap { s in s.standard.flatMap { $0 == s.current ? nil : (s.id, $0) } })
+        message = edits.isEmpty ? "The camera already uses its default settings." : "Default settings loaded. Choose Save to Camera to apply them."
+    }
+
+    func factoryReset() {
+        guard let camera, canFactoryReset, !settingsBusy, !isRecording else { return }
+        settingsBusy = true
+        Task {
+            defer { settingsBusy = false }
+            do {
+                try await camera.factoryReset()
+                edits = [:]
+                message = "Factory settings restored. If the camera disconnects, rejoin its Wi-Fi; its network name and password may be back to the originals."
+                try? await Task.sleep(for: .seconds(3))          // it may restart
+                settings = (try? await camera.settings()) ?? []
+            } catch { message = "The factory reset wasn't confirmed: \(error.localizedDescription)" }
+        }
+    }
+
     static func storedPresets() -> [Preset] {
         UserDefaults.standard.data(forKey: "presets").flatMap { try? JSONDecoder().decode([Preset].self, from: $0) } ?? []
     }
@@ -86,6 +111,9 @@ struct CameraMenu: View {
         Button("Revert Changes") { model.edits = [:] }.disabled(off || model.changes.isEmpty)
         Divider()
         Menu("Presets") { PresetItems(model: model) }.disabled(off)
+        Divider()
+        Button("Load Default Settings") { model.loadDefaults() }.disabled(off || !model.hasDefaults)
+        Button("Factory Reset…") { model.confirmingReset = true }.disabled(off || !model.canFactoryReset || model.isRecording)
     }
 }
 
@@ -109,6 +137,26 @@ struct SettingsView: View {
                     Section("Clock") {
                         LabeledContent("Date and time") { Button("Match This Mac") { model.setClock() }.disabled(model.busy) }
                     }
+                    if model.hasDefaults || model.canFactoryReset {
+                        Section("Restore") {
+                            if model.hasDefaults {
+                                LabeledContent {
+                                    Button("Load Defaults") { model.loadDefaults() }
+                                } label: {
+                                    Text("Default settings")
+                                    Text("Fills in the camera's defaults so you can check them before saving.")
+                                }
+                            }
+                            if model.canFactoryReset {
+                                LabeledContent {
+                                    Button("Factory Reset…", role: .destructive) { model.confirmingReset = true }.disabled(model.isRecording)
+                                } label: {
+                                    Text("Factory settings")
+                                    Text(model.isRecording ? "Stop recording first, in the Live tab." : "Resets every setting on the camera.")
+                                }
+                            }
+                        }
+                    }
                 }
                 .formStyle(.grouped)
                 .disabled(model.settingsBusy)
@@ -128,6 +176,12 @@ struct SettingsView: View {
                     .disabled(model.changes.isEmpty || model.settingsBusy)
             }
             .padding(10)
+        }
+        .alert("Reset the camera to factory settings?", isPresented: $model.confirmingReset) {
+            Button("Factory Reset", role: .destructive) { model.factoryReset() }
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)          // Return must never reset
+        } message: {
+            Text("Every setting on the camera goes back to its original value. This can't be undone. The Wi-Fi name and password may change too, so you might need to join its network again.\n\nTo keep your current settings, cancel and save a preset first.")
         }
         .alert("Save as Preset", isPresented: $model.namingPreset) {
             TextField("Name", text: $model.presetName)

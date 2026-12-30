@@ -55,10 +55,33 @@ struct RootView: View {
                 .disabled(!model.connected)
             }
             ToolbarItem(placement: .automatic) {
+                if model.connected, let b = model.battery { BatteryView(battery: b) }
+            }
+            ToolbarItem(placement: .automatic) {
                 if model.connected { Text(model.cameraName).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8) }
             }
         }
         .onChange(of: model.tab) { _, _ in Task { model.tabChanged() } }
+    }
+}
+
+struct BatteryView: View {
+    let battery: CameraBattery
+    private var symbol: String {
+        guard let f = battery.fraction else { return "battery.100percent.bolt" }
+        return f > 0.87 ? "battery.100percent" : f > 0.62 ? "battery.75percent" : f > 0.37 ? "battery.50percent" : f > 0.12 ? "battery.25percent" : "battery.0percent"
+    }
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+            Text(battery.label).monospacedDigit()
+        }
+        .font(.caption)
+        .foregroundStyle(battery.isLow ? Color.red : .secondary)
+        .padding(.horizontal, 8)
+        .help("Camera battery")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Camera battery: \(battery.label)")
     }
 }
 
@@ -149,7 +172,6 @@ struct LiveView: View {
                     Label(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)), systemImage: "circle.fill")
                         .foregroundStyle(.red).monospacedDigit()
                 }
-                if let b = model.battery { Text("Battery \(b)%").font(.caption).foregroundStyle(.secondary) }
                 if case .playing(let codec) = model.live { Text(codec).font(.caption).foregroundStyle(.secondary) }
             }
             .padding(12)

@@ -4,6 +4,7 @@ B = bytes(range(251)) * 9000
 OBJ = {1: (0x3001, b'', 0, 'VIDEO'), 2: (0x3001, b'', 0, 'PHOTO'), 3: (0xb982, B, 1, '20260103_120000.MP4'), 4: (0x3801, B[:70000], 2, '20260103_120500.JPG')}
 CFG = {0x500b: 3, 0x5010: 0, 0xd605: '2560x1440 60', 0xd815: 'MP4;TS#0', 0xd725: 300}
 DESC = {0x500b: (4, [2, 3, 4]), 0x5010: (3, [63536, 64536, 0, 1000, 2000]), 0xd725: (6, [60, 180, 300]), 0xd605: (0xffff, ['3840x2160 30', '2560x1440 60']), 0xd815: (0xffff, None)}
+DEF = {0x500b: 2, 0xd605: '3840x2160 30'}
 def enc(t, v): return st(v) if t == 0xffff else struct.pack({3: '<H', 4: '<H', 6: '<I'}[t], v)
 def st(s): return bytes([len(s) + 1]) + (s + '\0').encode('utf-16le') if s else b'\0'
 def ar(v, f='H'): return struct.pack('<I', len(v)) + b''.join(struct.pack('<' + f, x) for x in v)
@@ -35,7 +36,7 @@ class C(socketserver.StreamRequestHandler):
                     f, x, par, name = OBJ[p[0]]; d = struct.pack('<IHHI', 0x10001, f, 0, len(x)) + bytes(26) + struct.pack('<I', par) + bytes(10) + st(name) + b'\0\0\0'
                 elif op == 0x1005: d = struct.pack('<HHHQQ', 4, 3, 0, 494894317568, 263880966144) + bytes(6)
                 elif op == 0x1014 and p[0] in CFG:
-                    t, en = DESC[p[0]]; d = struct.pack('<HHB', p[0], t, 1) + enc(t, CFG[p[0]]) * 2 + (b'\x02' + struct.pack('<H', len(en)) + b''.join(enc(t, x) for x in en) if en else b'\0')
+                    t, en = DESC[p[0]]; d = struct.pack('<HHB', p[0], t, 1) + enc(t, DEF.get(p[0], CFG[p[0]])) + enc(t, CFG[p[0]]) + (b'\x02' + struct.pack('<H', len(en)) + b''.join(enc(t, x) for x in en) if en else b'\0')
                 elif op == 0x1014: d = struct.pack('<HHB', p[0], 2, 0) + bytes([100, 75, 0]) if p[0] == 0x5001 else struct.pack('<HHB', p[0], 0xffff, 0) + st('V0.3.0.7') * 2 + b'\0'
                 elif op == 0x101b: d = OBJ[p[0]][1][p[1]:p[1] + p[2]]
                 elif op not in (0x1002, 0x1016): code = 0x2005

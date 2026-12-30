@@ -9,7 +9,7 @@ public struct CommandReply: Sendable {
 
 /// Cameras with a Novatek chipset (Aoocci R2, many Viofo-style dashcams): HTTP commands plus
 /// a web folder listing. Only the commands below are ever sent; none of
-/// them format, reset, delete or flash anything.
+/// them format, delete or flash anything, and `factoryReset` is sent only on request.
 public final class NovatekCamera: Camera, @unchecked Sendable {
     public enum Command: Int, Sendable {
         case takePhoto = 1001
@@ -25,7 +25,9 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
         case freeSpace = 3017
         case videoSizes = 3030
         case settingChoices = 3031
+        case factoryReset = 3011
         case firmwareVersion = 3012
+        case batteryLevel = 3019
     }
 
     public let host: String
@@ -34,6 +36,9 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
     public private(set) var firmware: String?
     private var supported: Set<Int>?
     private func allows(_ c: Command) -> Bool { supported?.contains(c.rawValue) ?? true }
+    /// Stricter than `allows`: the camera must have named the command itself.
+    private func lists(_ c: Command) -> Bool { supported?.contains(c.rawValue) ?? false }
+    public var canFactoryReset: Bool { lists(.factoryReset) }
     public var canRecord: Bool { allows(.record) && allows(.recordingTime) }
     public var canTakePhoto: Bool { allows(.takePhoto) }
 
@@ -95,8 +100,11 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
     }
 
     public func status() async throws -> CameraStatus {
-        guard allows(.recordingTime) else { try await send(.firmwareVersion); return CameraStatus() }
-        return CameraStatus(recordingSeconds: try await send(.recordingTime).value ?? 0)
+        var s = CameraStatus()
+        if allows(.recordingTime) { s.recordingSeconds = try await send(.recordingTime).value ?? 0 }
+        else { try await send(.firmwareVersion) }
+        if lists(.batteryLevel), let level = try? await send(.batteryLevel).value { s.battery = CameraBattery(novatekLevel: level) }
+        return s
     }
 
     public func setRecording(_ on: Bool) async throws { try await send(.record, parameter: on ? 1 : 0) }
@@ -104,6 +112,11 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
     public func takePhoto() async throws {
         let recording = (try await status().recordingSeconds ?? 0) > 0
         try await send(recording && allows(.photoWhileRecording) ? .photoWhileRecording : .takePhoto)
+    }
+
+    public func factoryReset() async throws {
+        guard canFactoryReset else { throw CameraError.unreadable }
+        try await send(.factoryReset)
     }
 
     public func close() { session.invalidateAndCancel() }

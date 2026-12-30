@@ -14,13 +14,16 @@ public struct CameraSetting: Identifiable, Hashable, Sendable {
     public let section: Section
     public let choices: [Choice]
     public let current: String
+    /// The default the camera reports, when it reports one it also accepts.
+    public let standard: String?
 
-    init?(id: String, title: String, section: Section, choices: [Choice], current: String, currentLabel: String? = nil) {
+    init?(id: String, title: String, section: Section, choices: [Choice], current: String, currentLabel: String? = nil, standard: String? = nil) {
         var unique: [Choice] = []
         for c in choices where !unique.contains(where: { $0.value == c.value }) { unique.append(c) }
         if !unique.contains(where: { $0.value == current }) { unique.insert(Choice(value: current, label: currentLabel ?? "Current (\(current))"), at: 0) }
         guard unique.count > 1 else { return nil }
         self.id = id; self.title = title; self.section = section; self.choices = unique; self.current = current
+        self.standard = standard.flatMap { d in choices.contains { $0.value == d } ? d : nil }
     }
 
     public func label(for value: String) -> String { choices.first { $0.value == value }?.label ?? value }
@@ -71,7 +74,7 @@ struct PTPSettingInfo {
     ]
 }
 
-/// Settings in Novatek's published command set. Format, reset, firmware and Wi-Fi commands are left out.
+/// Settings in Novatek's published command set. Format, firmware and Wi-Fi commands are left out.
 struct NovatekSettingInfo {
     let command: Int, title: String, section: CameraSetting.Section, isSwitch: Bool
     static let all: [NovatekSettingInfo] = [
