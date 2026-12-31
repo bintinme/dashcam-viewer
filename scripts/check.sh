@@ -13,7 +13,7 @@ novatek() {
     "$X" reset-simulator | tail -1
     "$X" get /VIDEO/20260102_120000.TS "$O/$1.ts"; same "$O/$1.ts" 256 8192
     "$X" erase-simulator | grep -v camera:; grep -E "^(REMOVE|FORMAT)" "$O/$1.log"
-    echo "delete-link requests: $(grep -c DELETE "$O/$1.log")"; grep -A12 Traceback "$O/$1.log"; } >"$O/$1.out" 2>&1
+    echo "delete-link requests: $(grep -c DELETE "$O/$1.log")"; grep -A60 Traceback "$O/$1.log"; } >"$O/$1.out" 2>&1
   kill $m
 }
 renumber() {   # file numbers shift after each deletion: nothing but the chosen files may go
@@ -31,7 +31,7 @@ ptp() {
     "$X" get /VIDEO/20260103_120000.MP4 "$O/p.mp4"; same "$O/p.mp4" 251 9000
     "$X" erase-simulator | grep -v camera:; grep -E "^(REMOVE|FORMAT)" "$O/ptp.log"
     echo "operations sent: $(grep OP "$O/ptp.log" | sort -u | tr '\n' ' ')"; echo "probes answered: $(grep -c PROBE "$O/ptp.log")"
-    grep -A12 Traceback "$O/ptp.log"; } >"$O/ptp.out" 2>&1
+    grep -A60 Traceback "$O/ptp.log"; } >"$O/ptp.out" 2>&1
   kill $m
 }
 real() { unset CAMERA_ADDRESS; { echo "#### Real camera, found automatically"; "$X" status; "$X" list; "$X" settings; } >"$O/real.out" 2>&1; }

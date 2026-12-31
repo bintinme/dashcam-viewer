@@ -36,7 +36,9 @@ Settings can go back to normal in two ways, depending on what the camera offers:
 Both, and the Novatek battery level, have only been tested on simulated cameras so far.
 Save a preset and copy your recordings before using Factory Reset.
 
-In the Memory Card tab you can also clear space, if the camera offers it. Both ask first, neither can be undone, and recording has to be stopped:
+In the Memory Card tab, tick several files (or use Select All) to download or delete them together.
+
+You can also clear space there, if the camera offers it. Both ask first, neither can be undone, and recording has to be stopped:
 - **Delete** removes the files you selected. Protected files are kept if the camera refuses to delete them.
 - **Format Card** erases the whole card, including protected files. It never touches the camera's internal storage.
 

@@ -2,7 +2,7 @@
 # Builds build/Dashcam Viewer.app for Apple silicon and Intel. Add --zip to also package it for release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=2.4
+VERSION=2.5
 for arch in arm64 x86_64; do
   swift build -c release --product DashcamViewer --triple $arch-apple-macosx14.0 --scratch-path .build/$arch -Xswiftc -file-prefix-map -Xswiftc "$PWD=."
 done

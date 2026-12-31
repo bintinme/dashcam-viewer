@@ -185,7 +185,7 @@ struct CardView: View {
     private func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
     var body: some View {
-        let shown = model.visibleFiles, chosen = model.chosen
+        let shown = model.visibleFiles, chosen = model.chosen, wanted = chosen.subtracting(model.saved)
         HSplitView {
             VStack(spacing: 0) {
                 HStack {
@@ -204,10 +204,16 @@ struct CardView: View {
                 .labelsHidden()
                 .padding(10)
                 Table(shown, selection: $model.selection, sortOrder: $model.sortOrder) {
+                    TableColumn("") { f in
+                        Toggle("Select \(f.name)", isOn: Binding(
+                            get: { model.selection.contains(f.id) },
+                            set: { if $0 { model.selection.insert(f.id) } else { model.selection.remove(f.id) } }))
+                            .toggleStyle(.checkbox).labelsHidden()
+                    }.width(20)
                     TableColumn("Name", value: \.name) { f in
                         Label(f.name, systemImage: f.kind == .video ? "film" : f.kind == .photo ? "photo" : "doc")
-                    }.width(min: 200, ideal: 225)
-                    TableColumn("Date", value: \.sortDate) { f in Text(f.date?.formatted(date: .abbreviated, time: .shortened) ?? "–") }.width(min: 120, ideal: 150)
+                    }.width(min: 170, ideal: 190)
+                    TableColumn("Date", value: \.sortDate) { f in Text(f.date?.formatted(date: .abbreviated, time: .shortened) ?? "–") }.width(min: 120, ideal: 145)
                     TableColumn("Size", value: \.bytes) { f in Text(bytes(f.bytes)).monospacedDigit() }.width(70)
                     TableColumn("On Mac") { f in
                         if let p = model.downloads[f.id] { ProgressView(value: p) }
@@ -243,8 +249,9 @@ struct CardView: View {
                     Button("Refresh") { Task { await model.refreshFiles() } }.disabled(model.loadingFiles || model.erasing != nil)
                     if model.loadingFiles && !model.files.isEmpty { ProgressView(value: model.listProgress).frame(width: 60) }
                     Button("Show Downloads") { model.openFolder() }
-                    Button("Select All") { model.selection = Set(shown.map(\.id)) }
-                        .disabled(shown.isEmpty || chosen.count == shown.count || model.erasing != nil)
+                    let all = !shown.isEmpty && chosen.count == shown.count
+                    Button(all ? "Select None" : "Select All") { model.selection = all ? [] : Set(shown.map(\.id)) }
+                        .disabled(shown.isEmpty || model.erasing != nil)
                         .help("Selects every file listed above. Filter by folder or type first to narrow it down.")
                     Spacer()
                     if let what = model.erasing {
@@ -256,7 +263,7 @@ struct CardView: View {
                             .disabled(chosen.isEmpty || !model.canEraseNow)
                     }
                     if model.downloading { Button("Cancel Download") { model.cancelDownloads() } }
-                    else { Button("Download\(chosen.isEmpty ? "" : " (\(chosen.count))")") { model.download(chosen) }.disabled(chosen.isEmpty || model.erasing != nil) }
+                    else { Button("Download\(wanted.isEmpty ? "" : " (\(wanted.count))")") { model.download(wanted) }.disabled(wanted.isEmpty || model.erasing != nil) }
                 }
                 .padding(.horizontal, 10).padding(.top, 10)
                 HStack {
@@ -272,8 +279,8 @@ struct CardView: View {
                 }
                 .font(.caption).foregroundStyle(.secondary).padding(10)
             }
-            .frame(minWidth: 580, idealWidth: 620)
-            preview.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 610, idealWidth: 620)
+            Color.clear.overlay { preview.frame(maxWidth: .infinity, maxHeight: .infinity) }.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
         }
         .onChange(of: model.selection) { _, s in
             let id = s.count == 1 ? s.first : nil
@@ -313,8 +320,12 @@ struct CardView: View {
                     }.padding(.bottom, 10)
                 }
             }
+        } else if model.chosen.count > 1 {
+            let picked = model.files.filter { model.chosen.contains($0.id) }, saved = picked.filter { model.saved.contains($0.id) }.count
+            ContentUnavailableView("\(picked.count) files selected", systemImage: "checkmark.circle",
+                description: Text("\(bytes(picked.reduce(0) { $0 + $1.bytes })) in total. \(saved == 0 ? "None are" : saved == picked.count ? "All are" : "\(saved) already") saved on this Mac."))
         } else {
-            ContentUnavailableView("Select a file", systemImage: "play.rectangle")
+            ContentUnavailableView("Select a file", systemImage: "play.rectangle", description: Text("Tick several to download or delete them together."))
         }
     }
 }

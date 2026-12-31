@@ -44,8 +44,9 @@ struct HelpView: View {
         .init(title: "Memory card", icon: "sdcard", lines: [
             "Filter by folder or type, search by name, or click a column heading to sort.",
             "Select a file to preview it. Downloads are saved in Movies > Dashcam Viewer.",
+            "To download or delete several files together, tick their boxes, or use Select All to take every file listed. Clicking a file's name selects only that one. Files already on this Mac aren't downloaded again.",
             ".TS recordings can't play here. Download them and open them in a player such as VLC.",
-            "To delete recordings or photos, select them and choose Delete, or press Delete on the keyboard. Command-click or Shift-click selects several, and Select All takes every file listed. Deleting can't be undone.",
+            "To delete recordings or photos, select them and choose Delete, or press Delete on the keyboard. Deleting can't be undone.",
             "Format Card erases everything on the card, including protected files. Download what you want to keep first.",
             "Stop recording before you delete or format. These buttons appear only for cameras that offer them."]),
         .init(title: "Settings and presets", icon: "slider.horizontal.3", lines: [
