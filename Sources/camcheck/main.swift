@@ -102,6 +102,26 @@ do {
         if let s = old.first(where: { $0.id == "2003" }) { try await c.apply(s, value: "0") }
         try await c.factoryReset()
         print("factory reset:", try await c.settings().map(\.current) == old.map(\.current) ? "OK" : "FAILED")
+    case "erase-simulator":
+        guard ProcessInfo.processInfo.environment["CAMERA_ADDRESS"]?.hasPrefix("127.0.0.1:") == true else { print("simulators only"); exit(1) }
+        let c = try await connect(), all = try await c.files()
+        func attempt(_ what: String, _ work: () async throws -> Void) async -> String { do { try await work(); return "\(what): done" } catch { return "\(what): \(error.localizedDescription)" } }
+        func check(_ name: String, _ ok: Bool) { print("erase, \(name):", ok ? "OK" : "FAILED") }
+        func paths() async throws -> Set<String> { Set(try await c.files().map(\.path)) }
+        let everything = Set(all.map(\.path))
+        if c.canRecord {
+            let a = await attempt("delete", { try await c.delete(all[0]) }), b = await attempt("format", { try await c.formatCard() })
+            let kept = try await paths() == everything
+            check("refused while recording", a.contains("recording") && b.contains("recording") && kept)
+            try await c.setRecording(false)
+        }
+        // Everything is deleted using the first listing, as the app does with a selection.
+        var refused: Set<String> = []
+        for f in all { let r = await attempt(f.name, { try await c.delete(f) }); if !r.hasSuffix("done") { refused.insert(f.path); print("  " + r) } }
+        let left = try await paths()
+        check("only refused files remain", left == refused && !refused.isEmpty)
+        try await c.formatCard()
+        check("format empties the card", try await paths().isEmpty)
     case "try-setting" where args.count == 2:
         // Changes one setting, checks it, then puts the original value back.
         let c = try await connect()

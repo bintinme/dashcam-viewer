@@ -2,12 +2,14 @@ import Foundation
 import Network
 
 /// Cameras that speak PTP/IP on port 15740, such as iCatch-based dashcams (FX60C).
-/// Only the operations in `Op` are ever sent; the one that writes is limited to `PTPSettingInfo` and the clock.
+/// Only the operations in `Op` are ever sent. Property writes are limited to `PTPSettingInfo` and the clock;
+/// `deleteObject` and `formatStore` are sent only on request.
 /// Remote capture is left out: on the FX60C the standard command made the camera drop off Wi-Fi.
 public final class PTPCamera: Camera, @unchecked Sendable {
     enum Op: UInt16 {
         case getDeviceInfo = 0x1001, openSession = 0x1002, closeSession = 0x1003, getStorageIDs = 0x1004, getStorageInfo = 0x1005
-        case getObjectHandles = 0x1007, getObjectInfo = 0x1008, getPropertyDescription = 0x1014, setProperty = 0x1016, getPartialObject = 0x101B
+        case getObjectHandles = 0x1007, getObjectInfo = 0x1008, deleteObject = 0x100B, formatStore = 0x100F
+        case getPropertyDescription = 0x1014, setProperty = 0x1016, getPartialObject = 0x101B
     }
 
     public let family: String
@@ -21,6 +23,9 @@ public final class PTPCamera: Camera, @unchecked Sendable {
     private let link: PTPLink
     private let isICatch: Bool
     private let properties: Set<UInt16>
+    private let operations: Set<UInt16>
+    public var canDelete: Bool { operations.contains(Op.deleteObject.rawValue) }
+    public var canFormat: Bool { operations.contains(Op.formatStore.rawValue) }
 
     public static func connect(host: String, port: UInt16 = 15740) async throws -> PTPCamera {
         let link = PTPLink(host: host, port: port)
@@ -35,15 +40,15 @@ public final class PTPCamera: Camera, @unchecked Sendable {
             let icatch = operations.contains(0x9601)
             let family = icatch ? "iCatch" : [maker, model].filter { !$0.isEmpty }.joined(separator: " ")
             let c = PTPCamera(host: host.split(separator: ":").first.map(String.init) ?? host, link: link,
-                              family: family.isEmpty ? "PTP camera" : family, isICatch: icatch, properties: Set(properties))
+                              family: family.isEmpty ? "PTP camera" : family, isICatch: icatch, properties: Set(properties), operations: Set(operations))
             _ = try await link.run(.openSession, [1])
             if let v = try? await c.property(0x501F) { c.firmware = v.string }
             return c
         } catch { link.close(); throw error }
     }
 
-    private init(host: String, link: PTPLink, family: String, isICatch: Bool, properties: Set<UInt16>) {
-        self.host = host; self.link = link; self.family = family; self.isICatch = isICatch; self.properties = properties
+    private init(host: String, link: PTPLink, family: String, isICatch: Bool, properties: Set<UInt16>, operations: Set<UInt16>) {
+        self.host = host; self.link = link; self.family = family; self.isICatch = isICatch; self.properties = properties; self.operations = operations
     }
 
     deinit { link.close() }
@@ -79,15 +84,7 @@ public final class PTPCamera: Camera, @unchecked Sendable {
         for done in 0..<total where list.remaining >= 4 {
             progress(Double(done) / Double(total))
             let handle = list.number(4)
-            var o = PTPReader(try await link.run(.getObjectInfo, [handle]))
-            o.skip(4)
-            let format = o.number(2)
-            o.skip(2)
-            let size = o.number(4)
-            o.skip(26)
-            let parent = o.number(4)
-            o.skip(10)
-            let name = o.string()
+            let (format, size, parent, name) = try await info(handle)
             if format == 0x3001 { folders[handle] = (name, parent) } else { found.append((handle, parent, name, Int64(size))) }
         }
         return newestFirst(found.compactMap { f in
@@ -95,6 +92,40 @@ public final class PTPCamera: Camera, @unchecked Sendable {
             while let folder = folders[up], depth < 16 { path = "/" + folder.name + path; up = folder.parent; depth += 1 }
             return CameraFile(path: path, bytes: f.size, handle: f.handle)
         })
+    }
+
+    private func info(_ handle: UInt32) async throws -> (format: UInt32, size: UInt32, parent: UInt32, name: String) {
+        var o = PTPReader(try await link.run(.getObjectInfo, [handle]))
+        o.skip(4)
+        let format = o.number(2)
+        o.skip(2)
+        let size = o.number(4)
+        o.skip(26)
+        let parent = o.number(4)
+        o.skip(10)
+        return (format, size, parent, o.string())
+    }
+
+    public func delete(_ file: CameraFile) async throws {
+        // Handle 0xFFFFFFFF would mean every file.
+        guard canDelete, let handle = file.handle, handle != 0, handle != .max else { throw CameraError.unreadable }
+        // Files are deleted by number, so make sure the number still belongs to this file.
+        do {
+            let now = try await info(handle)
+            guard now.format != 0x3001, now.name == file.name, Int64(now.size) == file.bytes else { throw CameraError.changed }
+            _ = try await link.run(.deleteObject, [handle, 0], timeout: 30)
+        } catch CameraError.rejected(_, 0x2009) { throw CameraError.changed }
+        catch CameraError.rejected(_, 0x200D) { throw CameraError.locked }
+    }
+
+    public func formatCard() async throws {
+        guard canFormat else { throw CameraError.unreadable }
+        var ids = PTPReader(try await link.run(.getStorageIDs))
+        guard ids.number(4) == 1 else { throw CameraError.noSingleCard }
+        let id = ids.number(4)
+        var store = PTPReader(try await link.run(.getStorageInfo, [id]))
+        guard store.number(2) == 4 else { throw CameraError.noSingleCard }          // 4: removable, writable
+        _ = try await link.run(.formatStore, [id, 0], timeout: 120)
     }
 
     public func playbackSource(for file: CameraFile) -> PlaybackSource { .ranges }
@@ -302,20 +333,20 @@ actor PTPLink {
         }
     }
 
-    func run(_ op: PTPCamera.Op, _ parameters: [UInt32] = [], sending: Data? = nil) async throws -> Data {
+    func run(_ op: PTPCamera.Op, _ parameters: [UInt32] = [], sending: Data? = nil, timeout: Double = 15) async throws -> Data {
         let previous = tail
         let work = Task { () throws -> Data in
             await previous?.value
-            return try await self.exchange(op, parameters, sending)
+            return try await self.exchange(op, parameters, sending, timeout)
         }
         tail = Task { _ = try? await work.value }
         return try await work.value
     }
 
-    private func exchange(_ op: PTPCamera.Op, _ parameters: [UInt32], _ sending: Data?) async throws -> Data {
+    private func exchange(_ op: PTPCamera.Op, _ parameters: [UInt32], _ sending: Data?, _ timeout: Double) async throws -> Data {
         // A stuck camera would otherwise block every later request.
         let watchdog = Task { [command, events] in
-            try await Task.sleep(for: .seconds(15))
+            try await Task.sleep(for: .seconds(timeout))
             command.cancel(); events.cancel()
         }
         defer { watchdog.cancel() }

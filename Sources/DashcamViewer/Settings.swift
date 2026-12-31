@@ -114,6 +114,10 @@ struct CameraMenu: View {
         Divider()
         Button("Load Default Settings") { model.loadDefaults() }.disabled(off || !model.hasDefaults)
         Button("Factory Reset…") { model.confirmingReset = true }.disabled(off || !model.canFactoryReset || model.isRecording)
+        Divider()
+        Button("Delete Selected Files…") { model.askToDelete(model.chosen) }
+            .disabled(model.tab != .card || !model.canDelete || !model.canEraseNow || model.chosen.isEmpty)
+        Button("Format Memory Card…") { model.askToFormat() }.disabled(model.tab != .card || !model.canFormat || !model.canEraseNow)
     }
 }
 

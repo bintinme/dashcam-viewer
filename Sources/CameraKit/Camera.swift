@@ -8,6 +8,10 @@ public enum CameraError: LocalizedError {
     case unreadable
     case disconnected
     case incomplete
+    case locked
+    case recording
+    case changed
+    case noSingleCard
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +23,10 @@ public enum CameraError: LocalizedError {
         case .unreadable: return "The camera sent a reply this app doesn't understand."
         case .disconnected: return "The connection to the camera was lost."
         case .incomplete: return "The camera stopped before the whole file arrived."
+        case .locked: return "The file is protected on the camera."
+        case .recording: return "The camera is recording. Stop recording in the Live tab first."
+        case .changed: return "The card's contents have changed. Choose Refresh and try again."
+        case .noSingleCard: return "The camera didn't report exactly one removable memory card, so nothing was formatted."
         }
     }
 }
@@ -107,8 +115,8 @@ public struct CameraBattery: Equatable, Sendable {
     }
 }
 
-/// One connected camera, whatever protocol it speaks. Implementations must never delete,
-/// format, flash, or edit Wi-Fi details. The only reset is `factoryReset`.
+/// One connected camera, whatever protocol it speaks. Implementations must never flash firmware or
+/// edit Wi-Fi details. Only `delete`, `formatCard` and `factoryReset` destroy anything.
 public protocol Camera: AnyObject, Sendable {
     var family: String { get }
     var firmware: String? { get }
@@ -135,6 +143,13 @@ public protocol Camera: AnyObject, Sendable {
     var canFactoryReset: Bool { get }
     /// Puts every camera setting back to its factory value. Ask the person first: it can't be undone.
     func factoryReset() async throws
+    /// True only when the camera itself lists the matching command.
+    var canDelete: Bool { get }
+    var canFormat: Bool { get }
+    /// Deletes one file from the memory card. Ask the person first: it can't be undone.
+    func delete(_ file: CameraFile) async throws
+    /// Erases the memory card, never the camera's internal storage. Ask the person first: it can't be undone.
+    func formatCard() async throws
     func close()
 }
 

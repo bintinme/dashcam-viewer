@@ -1,7 +1,8 @@
-"""Simulated iCatch camera: python3 -I mock_ptp_camera.py PORT. Data layouts copy a real FX60C."""
+"""Simulated iCatch camera: python3 -I mock_ptp_camera.py PORT [renumber]. Data layouts copy a real FX60C."""
 import socketserver, struct, sys
 B = bytes(range(251)) * 9000
-OBJ = {1: (0x3001, b'', 0, 'VIDEO'), 2: (0x3001, b'', 0, 'PHOTO'), 3: (0xb982, B, 1, '20260103_120000.MP4'), 4: (0x3801, B[:70000], 2, '20260103_120500.JPG')}
+OBJ = {1: (0x3001, b'', 0, 'VIDEO'), 2: (0x3001, b'', 0, 'PHOTO'), 3: (0xb982, B, 1, '20260103_120000.MP4'), 4: (0x3801, B[:70000], 2, '20260103_120500.JPG'), 5: (0xb982, B[:90000], 1, '20260103_110000.MP4'), 6: (0x3801, B[:50000], 2, '20260103_100000.JPG')}
+LOCKED = {'20260103_110000.MP4'}
 CFG = {0x500b: 3, 0x5010: 0, 0xd605: '2560x1440 60', 0xd815: 'MP4;TS#0', 0xd725: 300}
 DESC = {0x500b: (4, [2, 3, 4]), 0x5010: (3, [63536, 64536, 0, 1000, 2000]), 0xd725: (6, [60, 180, 300]), 0xd605: (0xffff, ['3840x2160 30', '2560x1440 60']), 0xd815: (0xffff, None)}
 DEF = {0x500b: 2, 0xd605: '3840x2160 30'}
@@ -29,9 +30,19 @@ class C(socketserver.StreamRequestHandler):
                     elif p[0] == 0xd815: CFG[p[0]] = 'MP4;TS#' + v
                     elif v in DESC[p[0]][1]: CFG[p[0]] = v
                     else: code = 0x201c
-                if op == 0x1001: d = struct.pack('<HIH', 100, 0, 0) + b'\0' + b'\0\0' + ar([0x1001, 0x9601]) + ar([]) + ar([0x5001, 0x501f, 0x5011, *CFG]) + ar([]) + ar([]) + b'\0' * 4
+                if op == 0x1001: d = struct.pack('<HIH', 100, 0, 0) + b'\0' + b'\0\0' + ar([0x1001, 0x100b, 0x100f, 0x9601]) + ar([]) + ar([0x5001, 0x501f, 0x5011, *CFG]) + ar([]) + ar([]) + b'\0' * 4
                 elif op == 0x1004: d = ar([0x10001], 'I')
                 elif op == 0x1007: d = ar(list(OBJ), 'I')
+                elif op in (0x1008, 0x100b) and p[0] not in OBJ: code = 0x2009
+                elif op == 0x100b:
+                    name = OBJ[p[0]][3]; print('REMOVE', name, flush=True)
+                    if name in LOCKED: code = 0x200d
+                    else:
+                        del OBJ[p[0]]
+                        if 'renumber' in sys.argv:          # a camera that gives files new numbers after a deletion
+                            old = list(OBJ.values()); OBJ.clear(); OBJ.update(enumerate(old, 1))
+                elif op == 0x100f:
+                    print('FORMAT store %x' % p[0], flush=True); OBJ.clear()
                 elif op == 0x1008:
                     f, x, par, name = OBJ[p[0]]; d = struct.pack('<IHHI', 0x10001, f, 0, len(x)) + bytes(26) + struct.pack('<I', par) + bytes(10) + st(name) + b'\0\0\0'
                 elif op == 0x1005: d = struct.pack('<HHHQQ', 4, 3, 0, 494894317568, 263880966144) + bytes(6)

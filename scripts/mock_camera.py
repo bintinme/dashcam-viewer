@@ -1,6 +1,7 @@
 """Simulated R2 for testing without hardware: python3 -I mock_camera.py HTTP_PORT RTSP_PORT VIDEO CODEC
 Page and reply formats copy what a real R2 returned; the RTSP side is generic."""
 import re, socketserver, struct, sys, threading, time
+from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HTTP, RTSP, VIDEO, CODEC = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 nals = [n for n in re.split(rb'\x00\x00\x00\x01', open(VIDEO, 'rb').read()) if n]
@@ -9,7 +10,8 @@ CFG = {1002: 2, 2002: 1, 2003: 1, 2004: 1, 2005: 6, 2007: 1, 2008: 1, 2011: 0, 2
 FACTORY = dict(CFG)
 MENU = {2002: ['4K 30fps', '1080P 60fps'], 2003: ['1MIN', '3MIN', '5MIN'], 2007: ['OFF', 'ON'], 2011: ['OFF', 'LOW', 'HIGH']}
 BLOB = bytes(range(256)) * 8192
-FILES = {'/Novatek/Video/20260101120500_000054.MP4': BLOB, '/Novatek/Photo/20260101120000_000052.JPG': BLOB[:232000], '/VIDEO/20260102_120000.TS': BLOB}
+FILES = {'/Novatek/Video/20260101120500_000054.MP4': BLOB, '/Novatek/Photo/20260101120000_000052.JPG': BLOB[:232000], '/VIDEO/20260102_120000.TS': BLOB, '/EVENT/20260101130000_000060.MP4': BLOB[:300000]}
+LOCKED = {'/EVENT/20260101130000_000060.MP4'}
 TREE = {'/': ['/VIDEO', '/PHOTO', '/Novatek', '/EVENT'], '/Novatek': ['/Novatek/Video', '/Novatek/Photo']}
 
 class H(BaseHTTPRequestHandler):
@@ -23,7 +25,7 @@ class H(BaseHTTPRequestHandler):
         if path in FILES and not q: return self.out(FILES[path], 'application/octet-stream')
         m = re.search(r'cmd=(\d+)(?:&par=(\d+))?', q)
         if m:
-            c, extra = int(m[1]), ''
+            c, extra, status = int(m[1]), '', 0
             if c == 3012: extra = '<String>1.01.01.01_260127</String>'
             if c == 2015: rec['live'] = m[2] == '1'
             if c == 2001: rec['since'] = time.time() if m[2] == '1' else None
@@ -31,12 +33,20 @@ class H(BaseHTTPRequestHandler):
             if c == 2019: extra = '<MovieLiveViewLink>rtsp://127.0.0.1:%d/xxx.mov</MovieLiveViewLink>' % RTSP
             if c in CFG and m[2]: CFG[c] = int(m[2])
             if c == 3011: CFG.update(FACTORY); print('FACTORY RESET', flush=True)
+            if c == 3010:
+                print('FORMAT', 'CARD' if m[2] == '1' else 'INTERNAL FLASH', flush=True)
+                if m[2] == '1': FILES.clear()
+            if c == 4003:
+                f = unquote(re.search(r'str=(.*)', q)[1]); f = f[2:].replace('\\', '/') if f.startswith('A:\\') else ''
+                status = -4 if f in LOCKED else -5 if f not in FILES else 0
+                if status == 0: del FILES[f]
+                print('REMOVE', f, status, flush=True)
             if c == 3019: extra = '<Value>1</Value>'
             if c == 3014: return self.out(('<Function>\n%s</Function>' % ''.join('<Cmd>%d</Cmd>\n<Status>%d</Status>\n' % kv for kv in CFG.items())).encode(), 'text/xml')
             if c == 3031: return self.out(('<LIST>%s</LIST>' % ''.join('<Item><Cmd>%d</Cmd><Name>X</Name><MenuList>%s</MenuList></Item>' % (k, ''.join('<Option><Index>%d</Index><Id>%s</Id></Option>' % o for o in enumerate(v))) for k, v in MENU.items())).encode(), 'text/xml')
             if c == 3017: extra = '<Value>64000000000</Value>'
-            if c == 3002: extra = ''.join('<Cmd>%d</Cmd>' % x for x in (1001, 2001, 2015, 2016, 2017, 2019, 3002, 3005, 3006, 3011, 3012, 3014, 3017, 3019, 3030, 3031, *CFG))
-            return self.out(('<?xml version="1.0" encoding="UTF-8" ?>\n<Function>\n<Cmd>%d</Cmd>\n<Status>0</Status>\n%s\n</Function>' % (c, extra)).encode(), 'text/xml')
+            if c == 3002: extra = ''.join('<Cmd>%d</Cmd>' % x for x in (1001, 2001, 2015, 2016, 2017, 2019, 3002, 3005, 3006, 3010, 3011, 3012, 3014, 3017, 3019, 3030, 3031, 4003, 4004, *CFG))
+            return self.out(('<?xml version="1.0" encoding="UTF-8" ?>\n<Function>\n<Cmd>%d</Cmd>\n<Status>%d</Status>\n%s\n</Function>' % (c, status, extra)).encode(), 'text/xml')
         folder = path.rstrip('/') or '/'
         rows = ''.join('<tr><td><a href="%s"><b>%s</b></a><td align=center><i>folder</i><td align=right>2026/02/07 03:41:37\n' % (d, d.split('/')[-1]) for d in TREE.get(folder, []))
         rows += ''.join('<tr><td><a href="%s"><b>%s</b></a><td align=right> %.2f MB<td align=right>2026/12/25 14:40:00<td><a href="%s?del=1">Remove</a>\n' % (f, f.split('/')[-1], len(b) / 1048576, f) for f, b in FILES.items() if f.rsplit('/', 1)[0] == folder)

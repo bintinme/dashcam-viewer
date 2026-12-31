@@ -220,9 +220,15 @@ struct CardView: View {
                         Button("Open") { model.openExternally(f) }
                         Button("Show in Finder") { model.reveal(f) }
                     }
+                    if model.canDelete {
+                        Divider()
+                        Button("Delete from Card…", role: .destructive) { model.askToDelete(ids) }.disabled(!model.canEraseNow)
+                    }
                 } primaryAction: { ids in
                     if ids.count == 1, let f = model.files.first(where: { ids.contains($0.id) }), model.saved.contains(f.id) { model.openExternally(f) }
                 }
+                .onDeleteCommand { model.askToDelete(chosen) }
+                .disabled(model.erasing != nil)
                 .overlay {
                     if shown.isEmpty {
                         if model.loadingFiles {
@@ -234,12 +240,23 @@ struct CardView: View {
                     }
                 }
                 HStack {
-                    Button("Refresh") { Task { await model.refreshFiles() } }.disabled(model.loadingFiles)
+                    Button("Refresh") { Task { await model.refreshFiles() } }.disabled(model.loadingFiles || model.erasing != nil)
                     if model.loadingFiles && !model.files.isEmpty { ProgressView(value: model.listProgress).frame(width: 60) }
                     Button("Show Downloads") { model.openFolder() }
+                    Button("Select All") { model.selection = Set(shown.map(\.id)) }
+                        .disabled(shown.isEmpty || chosen.count == shown.count || model.erasing != nil)
+                        .help("Selects every file listed above. Filter by folder or type first to narrow it down.")
                     Spacer()
+                    if let what = model.erasing {
+                        ProgressView().controlSize(.small)
+                        Text(what).monospacedDigit()
+                        if what.hasPrefix("Deleting ") { Button("Stop") { model.stopDelete() } }
+                    } else if model.canDelete && !model.downloading {
+                        Button("Delete\(chosen.isEmpty ? "" : " (\(chosen.count))")…", role: .destructive) { model.askToDelete(chosen) }
+                            .disabled(chosen.isEmpty || !model.canEraseNow)
+                    }
                     if model.downloading { Button("Cancel Download") { model.cancelDownloads() } }
-                    else { Button("Download\(chosen.isEmpty ? "" : " (\(chosen.count))")") { model.download(chosen) }.disabled(chosen.isEmpty) }
+                    else { Button("Download\(chosen.isEmpty ? "" : " (\(chosen.count))")") { model.download(chosen) }.disabled(chosen.isEmpty || model.erasing != nil) }
                 }
                 .padding(.horizontal, 10).padding(.top, 10)
                 HStack {
@@ -251,6 +268,7 @@ struct CardView: View {
                             Text("\(bytes(s.free)) free of \(bytes(c))")
                         } else { Text("\(bytes(s.free)) free on card") }
                     }
+                    if model.canFormat { Button("Format Card…") { model.askToFormat() }.controlSize(.small).disabled(!model.canEraseNow) }
                 }
                 .font(.caption).foregroundStyle(.secondary).padding(10)
             }
@@ -260,6 +278,20 @@ struct CardView: View {
         .onChange(of: model.selection) { _, s in
             let id = s.count == 1 ? s.first : nil
             Task { if id != model.showing?.id { model.show(id) } }
+        }
+        // Return must never delete anything, so Cancel is the default button.
+        .alert(model.pendingDelete.count == 1 ? "Delete “\(model.pendingDelete[0].name)” from the memory card?" : "Delete \(model.pendingDelete.count) files from the memory card?",
+               isPresented: $model.confirmingDelete) {
+            Button("Delete", role: .destructive) { model.deletePending() }
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+        } message: {
+            Text("This can't be undone.\(model.unsavedNote(model.pendingDelete))\(model.pendingDelete.contains { model.saved.contains($0.id) } ? " Copies already on this Mac are kept." : "")")
+        }
+        .alert("Erase everything on the memory card?", isPresented: $model.confirmingFormat) {
+            Button("Format Card", role: .destructive) { model.formatCard() }
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+        } message: {
+            Text("Formatting deletes every file on the camera's card, including protected ones, and can't be undone.\(model.files.isEmpty ? "" : " The card holds \(model.files.count) file\(model.files.count == 1 ? "" : "s").\(model.unsavedNote(model.files))")\n\nMake sure the camera isn't recording, and keep it switched on until this finishes.")
         }
     }
 

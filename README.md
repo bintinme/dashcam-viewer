@@ -36,7 +36,13 @@ Settings can go back to normal in two ways, depending on what the camera offers:
 Both, and the Novatek battery level, have only been tested on simulated cameras so far.
 Save a preset and copy your recordings before using Factory Reset.
 
-The app never deletes files, formats the card or flashes firmware, and never edits Wi-Fi details itself.
+In the Memory Card tab you can also clear space, if the camera offers it. Both ask first, neither can be undone, and recording has to be stopped:
+- **Delete** removes the files you selected. Protected files are kept if the camera refuses to delete them.
+- **Format Card** erases the whole card, including protected files. It never touches the camera's internal storage.
+
+Deleting and formatting have only been tested on simulated cameras so far. Try Delete on a file you don't need first.
+
+The app never flashes firmware, and never edits Wi-Fi details itself.
 `.TS` recordings can't play inside the app; download them and use a player such as VLC.
 iCatch cameras can refuse live view until restarted if an earlier stream wasn't closed properly.
 

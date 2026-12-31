@@ -32,6 +32,12 @@ final class CameraModel: ObservableObject {
     @Published var family = ""
     @Published var listProgress = 0.0
     @Published var storage: CameraStorage?
+    /// The files named in the delete confirmation, fixed when it opens.
+    @Published var pendingDelete: [CameraFile] = []
+    @Published var confirmingDelete = false
+    @Published var confirmingFormat = false
+    /// Set while the camera is deleting or formatting.
+    @Published var erasing: String?
     @Published var folderFilter = ""
     @Published var kindFilter: CameraFile.Kind?
     @Published var search = ""
@@ -53,6 +59,7 @@ final class CameraModel: ObservableObject {
     private var generation = 0
     private var misses = 0
     private var downloadTask: Task<Void, Never>?
+    private var stopDeleting = false
 
     /// Each camera family gets its own folder, since different cameras can reuse file names.
     var folder: URL {
@@ -87,6 +94,7 @@ final class CameraModel: ObservableObject {
     // MARK: Connection
 
     private func poll() async {
+        if erasing != nil { return }
         do {
             if let camera, connected {
                 let s = try await camera.status()
@@ -229,8 +237,9 @@ final class CameraModel: ObservableObject {
     /// Hidden rows never count as selected.
     var chosen: Set<String> { selection.intersection(visibleFiles.map(\.id)) }
 
-    func refreshFiles() async {
-        guard !loadingFiles, let camera else { return }
+    @discardableResult
+    func refreshFiles() async -> Bool {
+        guard !loadingFiles, let camera else { return false }
         loadingFiles = true
         listProgress = 0
         defer { loadingFiles = false }
@@ -239,7 +248,8 @@ final class CameraModel: ObservableObject {
             files = try await camera.files { p in Task { @MainActor [weak self] in self?.listProgress = p } }
             if !folders.contains(folderFilter) { folderFilter = "" }
             saved = Set(files.filter(isSaved).map(\.path))
-        } catch { message = error.localizedDescription }
+            return true
+        } catch { message = error.localizedDescription; return false }
     }
 
     /// A same-named file of another size is a different recording.
@@ -281,7 +291,7 @@ final class CameraModel: ObservableObject {
     }
 
     func download(_ ids: Set<String>) {
-        guard downloadTask == nil, let camera else { return }
+        guard downloadTask == nil, erasing == nil, let camera else { return }
         let list = files.filter { ids.contains($0.id) && !saved.contains($0.id) }
         guard !list.isEmpty else { return }
         let total = list.reduce(Int64(0)) { $0 + $1.bytes }
@@ -310,6 +320,84 @@ final class CameraModel: ObservableObject {
             }
             downloads = [:]
             downloadTask = nil
+        }
+    }
+
+    // MARK: Deleting and formatting
+
+    var canDelete: Bool { camera?.canDelete ?? false }
+    var canFormat: Bool { camera?.canFormat ?? false }
+    var canEraseNow: Bool { connected && erasing == nil && !downloading && !loadingFiles && !busy }
+
+    func askToDelete(_ ids: Set<String>) {
+        guard canDelete, canEraseNow else { return }
+        if isRecording { message = CameraError.recording.localizedDescription; return }
+        pendingDelete = visibleFiles.filter { ids.contains($0.id) }
+        confirmingDelete = !pendingDelete.isEmpty
+    }
+
+    func askToFormat() {
+        guard canFormat, canEraseNow else { return }
+        if isRecording { message = CameraError.recording.localizedDescription; return }
+        confirmingFormat = true
+    }
+
+    /// "3 of them aren't saved on this Mac.", or nothing when all are.
+    func unsavedNote(_ list: [CameraFile]) -> String {
+        let n = list.filter { !saved.contains($0.id) }.count
+        if n == 0 { return "" }
+        if n == list.count { return list.count == 1 ? " It isn't saved on this Mac." : " None of them are saved on this Mac." }
+        return n == 1 ? " One of them isn't saved on this Mac." : " \(n) of them aren't saved on this Mac."
+    }
+
+    func deletePending() {
+        let list = pendingDelete
+        pendingDelete = []
+        guard let camera, canEraseNow, !list.isEmpty else { return }
+        show(nil)
+        selection = []
+        stopDeleting = false
+        erasing = "Deleting…"
+        Task {
+            var why: String?
+            each: for (i, f) in list.enumerated() {
+                if stopDeleting { break }
+                if list.count > 1 { erasing = "Deleting \(i + 1) of \(list.count)…" }
+                do { try await camera.delete(f) } catch {
+                    why = error.localizedDescription
+                    // A refusal concerns one file; anything else would affect the rest too.
+                    switch error { case CameraError.locked, CameraError.rejected: continue each; default: break each }
+                }
+            }
+            // Report what the card holds now, not what the camera promised.
+            erasing = "Checking the card…"
+            let checked = await refreshFiles()
+            erasing = nil
+            guard checked else { message = "Couldn't check which files were deleted. Choose Refresh to see what's on the card."; return }
+            let left = Set(files.map(\.id)).intersection(list.map(\.id)).count, gone = list.count - left
+            if left == 0 { message = "Deleted \(gone) file\(gone == 1 ? "" : "s") from the card." }
+            else { message = "Deleted \(gone) of \(list.count) files. " + (why ?? (stopDeleting ? "You stopped the rest." : "The camera kept the rest.")) }
+        }
+    }
+
+    func stopDelete() { stopDeleting = true }
+
+    func formatCard() {
+        guard let camera, canFormat, canEraseNow else { return }
+        show(nil)
+        selection = []
+        erasing = "Formatting the card…"
+        Task {
+            var failure: String?
+            do {
+                try await camera.formatCard()
+                try? await Task.sleep(for: .seconds(2))          // the camera sets up its folders again
+            } catch { failure = error.localizedDescription }
+            let checked = await refreshFiles()
+            erasing = nil
+            if let failure { message = "The format wasn't confirmed: \(failure)" }
+            else if !checked { message = "The camera formatted the card, but its contents couldn't be read yet. Choose Refresh." }
+            else { message = files.isEmpty ? "The memory card was formatted." : "The camera reported the card as formatted, but it still lists \(files.count) file(s)." }
         }
     }
 

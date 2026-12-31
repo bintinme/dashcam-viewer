@@ -45,7 +45,9 @@ struct HelpView: View {
             "Filter by folder or type, search by name, or click a column heading to sort.",
             "Select a file to preview it. Downloads are saved in Movies > Dashcam Viewer.",
             ".TS recordings can't play here. Download them and open them in a player such as VLC.",
-            "The app can't delete files or format the card."]),
+            "To delete recordings or photos, select them and choose Delete, or press Delete on the keyboard. Command-click or Shift-click selects several, and Select All takes every file listed. Deleting can't be undone.",
+            "Format Card erases everything on the card, including protected files. Download what you want to keep first.",
+            "Stop recording before you delete or format. These buttons appear only for cameras that offer them."]),
         .init(title: "Settings and presets", icon: "slider.horizontal.3", lines: [
             "Change what you need, then choose Save to Camera. Nothing changes on the camera before that.",
             "If a change isn't accepted, stop recording and try again.",

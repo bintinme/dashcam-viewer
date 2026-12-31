@@ -8,8 +8,8 @@ public struct CommandReply: Sendable {
 }
 
 /// Cameras with a Novatek chipset (Aoocci R2, many Viofo-style dashcams): HTTP commands plus
-/// a web folder listing. Only the commands below are ever sent; none of
-/// them format, delete or flash anything, and `factoryReset` is sent only on request.
+/// a web folder listing. Only the commands below are ever sent; `factoryReset`, `format` and
+/// `deleteFile` only on request. "Delete all" (4004) and firmware update (3013) are left out on purpose.
 public final class NovatekCamera: Camera, @unchecked Sendable {
     public enum Command: Int, Sendable {
         case takePhoto = 1001
@@ -25,9 +25,11 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
         case freeSpace = 3017
         case videoSizes = 3030
         case settingChoices = 3031
+        case format = 3010
         case factoryReset = 3011
         case firmwareVersion = 3012
         case batteryLevel = 3019
+        case deleteFile = 4003
     }
 
     public let host: String
@@ -39,6 +41,8 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
     /// Stricter than `allows`: the camera must have named the command itself.
     private func lists(_ c: Command) -> Bool { supported?.contains(c.rawValue) ?? false }
     public var canFactoryReset: Bool { lists(.factoryReset) }
+    public var canDelete: Bool { lists(.deleteFile) }
+    public var canFormat: Bool { lists(.format) }
     public var canRecord: Bool { allows(.record) && allows(.recordingTime) }
     public var canTakePhoto: Bool { allows(.takePhoto) }
 
@@ -67,27 +71,27 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
         return url
     }
 
-    private func text(_ url: URL) async throws -> String {
-        let (data, response) = try await session.data(from: url)
+    private func text(_ url: URL, timeout: TimeInterval = 6) async throws -> String {
+        let (data, response) = try await session.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout))
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw CameraError.http(http.statusCode) }
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func raw(_ command: Command, parameter: Int? = nil, text string: String? = nil) async throws -> String {
+    private func raw(_ command: Command, parameter: Int? = nil, text string: String? = nil, timeout: TimeInterval = 6) async throws -> String {
         var query = "custom=1&cmd=\(command.rawValue)"
         if let parameter { query += "&par=\(parameter)" }
         if let string { query += "&str=\(string)" }
-        return try await self.query(query)
+        return try await self.query(query, timeout: timeout)
     }
 
-    private func query(_ query: String) async throws -> String {
+    private func query(_ query: String, timeout: TimeInterval = 6) async throws -> String {
         guard let url = URL(string: "http://\(host)/?\(query)") else { throw CameraError.badAddress }
-        return try await text(url)
+        return try await text(url, timeout: timeout)
     }
 
     @discardableResult
-    private func send(_ command: Command, parameter: Int? = nil, text string: String? = nil) async throws -> CommandReply {
-        guard let reply = Self.parseReply(try await raw(command, parameter: parameter, text: string)) else { throw CameraError.unreadable }
+    private func send(_ command: Command, parameter: Int? = nil, text string: String? = nil, timeout: TimeInterval = 6) async throws -> CommandReply {
+        guard let reply = Self.parseReply(try await raw(command, parameter: parameter, text: string, timeout: timeout)) else { throw CameraError.unreadable }
         guard reply.status >= 0 else { throw CameraError.rejected(command: command.rawValue, status: reply.status) }
         return reply
     }
@@ -117,6 +121,27 @@ public final class NovatekCamera: Camera, @unchecked Sendable {
     public func factoryReset() async throws {
         guard canFactoryReset else { throw CameraError.unreadable }
         try await send(.factoryReset)
+    }
+
+    private func requireStopped() async throws {
+        guard (try await status().recordingSeconds ?? 0) == 0 else { throw CameraError.recording }
+    }
+
+    public func delete(_ file: CameraFile) async throws {
+        guard canDelete else { throw CameraError.unreadable }
+        try await requireStopped()
+        // The camera names its card "A:" and uses backslashes: A:\CARDV\PHOTO\0001.JPG
+        let path = "A:" + file.path.replacingOccurrences(of: "/", with: "\\")
+        guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.:"))) else { throw CameraError.unreadable }
+        do { try await send(.deleteFile, text: encoded, timeout: 20) }
+        catch CameraError.rejected(_, -4) { throw CameraError.locked }
+    }
+
+    public func formatCard() async throws {
+        guard canFormat else { throw CameraError.unreadable }
+        try await requireStopped()
+        // 1 is the memory card. 0 would erase the camera's internal flash.
+        try await send(.format, parameter: 1, timeout: 120)
     }
 
     public func close() { session.invalidateAndCancel() }
